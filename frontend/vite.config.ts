@@ -54,5 +54,13 @@ export default defineConfig({
   build: {
     target: 'esnext',
     chunkSizeWarningLimit: 8000,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'monaco-editor': ['monaco-editor', '@monaco-editor/react'],
+          'react-vendor': ['react', 'react-dom', 'zustand'],
+        },
+      },
+    },
   }
 });

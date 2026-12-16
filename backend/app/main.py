@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.db.database import init_db
 from app.api import generate, models, history, system, run_code
+from app.services.llm import llm_service
 
 def verify_offline_configuration():
     """Verify strictly that all configured endpoints point exclusively to local/loopback hosts."""
@@ -33,7 +34,10 @@ async def lifespan(app: FastAPI):
     init_db()
     # Verify offline integrity
     verify_offline_configuration()
-    yield
+    try:
+        yield
+    finally:
+        await llm_service.aclose()
 
 app = FastAPI(
     title=settings.app_name,

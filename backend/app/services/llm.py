@@ -56,25 +56,40 @@ class LLMService:
         self.ollama_base_url = settings.ollama_host.rstrip("/")
         self.llama_cpp_base_url = settings.llama_cpp_host.rstrip("/")
         self.runtime_type = settings.runtime_type
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        """Return a shared, connection-pooled AsyncClient for local inference calls."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(300.0, connect=30.0),
+                limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        """Close the shared HTTP client on application shutdown."""
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     async def check_health(self) -> Dict[str, Any]:
         """Check if local inference runtime is reachable."""
+        client = self._get_client()
         if self.runtime_type == "ollama":
             url = f"{self.ollama_base_url}/api/version"
             try:
-                async with httpx.AsyncClient(timeout=2.0) as client:
-                    resp = await client.get(url)
-                    if resp.status_code == 200:
-                        return {"status": "ok", "runtime": "ollama", "version": resp.json().get("version", "unknown")}
+                resp = await client.get(url, timeout=2.0)
+                if resp.status_code == 200:
+                    return {"status": "ok", "runtime": "ollama", "version": resp.json().get("version", "unknown")}
             except Exception:
                 return {"status": "error", "runtime": "ollama", "message": "Ollama is not running on localhost:11434"}
         else:
             url = f"{self.llama_cpp_base_url}/health"
             try:
-                async with httpx.AsyncClient(timeout=2.0) as client:
-                    resp = await client.get(url)
-                    if resp.status_code == 200:
-                        return {"status": "ok", "runtime": "llama_cpp"}
+                resp = await client.get(url, timeout=2.0)
+                if resp.status_code == 200:
+                    return {"status": "ok", "runtime": "llama_cpp"}
             except Exception:
                 return {"status": "error", "runtime": "llama_cpp", "message": f"llama.cpp is not running on {self.llama_cpp_base_url}"}
 
@@ -86,9 +101,9 @@ class LLMService:
 
         # Check Ollama installed models
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                resp = await client.get(f"{self.ollama_base_url}/api/tags")
-                if resp.status_code == 200:
+            client = self._get_client()
+            resp = await client.get(f"{self.ollama_base_url}/api/tags", timeout=3.0)
+            if resp.status_code == 200:
                     data = resp.json()
                     for item in data.get("models", []):
                         name = item.get("name", "")
@@ -164,9 +179,9 @@ class LLMService:
 
             url = f"{self.ollama_base_url}/api/generate"
             try:
+                client = self._get_client()
                 # 300s read timeout, 30s connect timeout for cold starts on CPU
-                async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=30.0)) as client:
-                    async with client.stream("POST", url, json=payload) as resp:
+                async with client.stream("POST", url, json=payload, timeout=httpx.Timeout(300.0, connect=30.0)) as resp:
                         if resp.status_code == 404:
                             installed = await self.list_local_models()
                             inst_names = [m["name"] for m in installed]
