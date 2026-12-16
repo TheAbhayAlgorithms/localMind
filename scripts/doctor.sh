@@ -46,17 +46,23 @@ warn() {
 
 # 1. Check Python version
 echo -e "${COLOR_BLUE}1. Environment Runtimes:${COLOR_RESET}"
-if command -v python3 >/dev/null 2>&1; then
-    PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+PY_BIN="python3"
+if [ -x "backend/.venv/bin/python" ]; then
+    PY_BIN="backend/.venv/bin/python"
+fi
+if command -v "$PY_BIN" >/dev/null 2>&1 || [ -x "$PY_BIN" ]; then
+    PY_VER=$($PY_BIN -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
     PY_MAJOR=$(echo "$PY_VER" | cut -d. -f1)
     PY_MINOR=$(echo "$PY_VER" | cut -d. -f2)
     if [ "$PY_MAJOR" -ge 3 ] && [ "$PY_MINOR" -ge 11 ]; then
-        pass "Python version: $PY_VER (>= 3.11 required)"
+        pass "Python version: $PY_VER (>= 3.11)"
+    elif [ "$PY_MAJOR" -ge 3 ] && [ "$PY_MINOR" -ge 9 ]; then
+        pass "Python version: $PY_VER (compatible; >= 3.11 recommended)"
     else
-        fail "Python version: $PY_VER (Must be >= 3.11)" "Install Python 3.11 or newer."
+        fail "Python version: $PY_VER (Must be >= 3.9)" "Install Python 3.9+ (3.11+ recommended)."
     fi
 else
-    fail "Python 3 is not installed or not in PATH." "Install Python 3.11+."
+    fail "Python 3 is not installed or not in PATH." "Install Python 3.9+."
 fi
 
 # 2. Check Node version
@@ -126,7 +132,7 @@ if echo "$BACKEND_HEALTH" | grep -q "online_offline"; then
     pass "Backend API is currently running on http://127.0.0.1:8000."
 else
     # Check if port 8000 is occupied by something else
-    PORT_8000_OCCUPIED=$(lsof -i :8000 2>/dev/null | grep -v "COMMAND" | head -n 1 || echo "")
+    PORT_8000_OCCUPIED=$(lsof -iTCP:8000 -sTCP:LISTEN 2>/dev/null | grep -v "COMMAND" | head -n 1 || echo "")
     if [ -n "$PORT_8000_OCCUPIED" ]; then
         PROC_NAME=$(echo "$PORT_8000_OCCUPIED" | awk '{print $1}')
         PROC_PID=$(echo "$PORT_8000_OCCUPIED" | awk '{print $2}')

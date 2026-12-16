@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # localMind CLI Controller for macOS Terminal
-# Commands: start, stop, restart, status, logs
+# Commands: start, stop, restart, status, logs, doctor, test
 # ==============================================================================
 
 set -e
 
-LOCALMIND_ROOT="/Users/abhayrajsingh/Documents/Antigravity/localMind"
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+if [ -L "$SCRIPT_PATH" ]; then
+    SCRIPT_PATH=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$SCRIPT_PATH")
+fi
+LOCALMIND_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 BACKEND_DIR="$LOCALMIND_ROOT/backend"
 VENV_UVICORN="$BACKEND_DIR/.venv/bin/uvicorn"
 PID_FILE="/tmp/localmind.pid"
@@ -32,8 +36,8 @@ is_backend_running() {
             return 0
         fi
     fi
-    # Fallback to checking port 8000
-    if lsof -ti :$PORT >/dev/null 2>&1; then
+    # Fallback to checking listening process on port 8000
+    if lsof -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
         return 0
     fi
     return 1
@@ -75,7 +79,7 @@ do_start() {
     # 2. Check if localMind is already running
     if is_backend_running; then
         local existing_pid
-        existing_pid=$(lsof -ti :$PORT | head -n 1)
+        existing_pid=$(lsof -tiTCP:$PORT -sTCP:LISTEN | head -n 1)
         printf "  ${YELLOW}●${RESET} localMind is already running on ${BOLD}http://127.0.0.1:%s${RESET} (PID: %s)\n" "$PORT" "$existing_pid"
         printf "  ${GREEN}✓${RESET} Opening browser...\n\n"
         open "http://127.0.0.1:$PORT"
@@ -144,7 +148,7 @@ do_stop() {
 
     # Also find any process listening on port 8000
     local port_pids
-    port_pids=$(lsof -ti :$PORT 2>/dev/null || true)
+    port_pids=$(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$port_pids" ]; then
         pids="$pids $port_pids"
     fi
@@ -160,7 +164,7 @@ do_stop() {
     # Give it a second to shutdown gracefully, force kill if still running
     if [ $stopped -eq 1 ]; then
         sleep 0.8
-        for pid in $(lsof -ti :$PORT 2>/dev/null || true); do
+        for pid in $(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null || true); do
             kill -9 "$pid" 2>/dev/null || true
         done
         printf "  ${GREEN}✓${RESET} localMind server stopped successfully (Port %s freed).\n\n" "$PORT"
@@ -174,7 +178,7 @@ do_status() {
 
     if is_backend_running; then
         local pid
-        pid=$(lsof -ti :$PORT | head -n 1)
+        pid=$(lsof -tiTCP:$PORT -sTCP:LISTEN | head -n 1)
         printf "  ● Server:        ${GREEN}RUNNING${RESET} (PID: %s)\n" "$pid"
         printf "  ● URL:           ${BOLD}http://127.0.0.1:%s${RESET}\n" "$PORT"
     else
@@ -198,6 +202,16 @@ do_logs() {
     fi
 }
 
+do_doctor() {
+    cd "$LOCALMIND_ROOT"
+    bash "$LOCALMIND_ROOT/scripts/doctor.sh"
+}
+
+do_test() {
+    cd "$BACKEND_DIR"
+    "$BACKEND_DIR/.venv/bin/pytest" -v
+}
+
 # Main command dispatcher
 case "${1:-start}" in
     start|up)
@@ -217,15 +231,24 @@ case "${1:-start}" in
     logs)
         do_logs
         ;;
+    doctor)
+        do_doctor
+        ;;
+    test)
+        do_test
+        ;;
     help|--help|-h)
-        printf "\nUsage: localmind {start|stop|restart|status|logs}\n"
+        printf "\nUsage: localmind {start|stop|restart|status|logs|doctor|test}\n"
         printf "Or:    start localmind\n"
         printf "       stop localmind\n"
-        printf "       status localmind\n\n"
+        printf "       restart localmind\n"
+        printf "       status localmind\n"
+        printf "       logs localmind\n"
+        printf "       doctor localmind\n\n"
         ;;
     *)
         printf "Unknown option: %s\n" "$1"
-        printf "Usage: localmind {start|stop|restart|status|logs}\n"
+        printf "Usage: localmind {start|stop|restart|status|logs|doctor|test}\n"
         exit 1
         ;;
 esac
