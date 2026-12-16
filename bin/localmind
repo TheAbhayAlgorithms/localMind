@@ -14,6 +14,7 @@ LOCALMIND_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 BACKEND_DIR="$LOCALMIND_ROOT/backend"
 VENV_UVICORN="$BACKEND_DIR/.venv/bin/uvicorn"
 PID_FILE="/tmp/localmind.pid"
+OLLAMA_PID_FILE="/tmp/localmind_ollama.pid"
 LOG_FILE="/tmp/localmind_backend.log"
 OLLAMA_LOG="/tmp/localmind_ollama.log"
 PORT=8000
@@ -52,6 +53,7 @@ start_ollama_if_needed() {
         if command -v ollama >/dev/null 2>&1; then
             printf "  ${BLUE}●${RESET} Starting local Ollama engine daemon...\n"
             nohup ollama serve > "$OLLAMA_LOG" 2>&1 &
+            echo "$!" > "$OLLAMA_PID_FILE"
             # Wait up to 6 seconds for Ollama to become ready
             local waited=0
             while [ $waited -lt 12 ]; do
@@ -167,9 +169,51 @@ do_stop() {
         for pid in $(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null || true); do
             kill -9 "$pid" 2>/dev/null || true
         done
-        printf "  ${GREEN}✓${RESET} localMind server stopped successfully (Port %s freed).\n\n" "$PORT"
+        printf "  ${GREEN}✓${RESET} localMind server stopped (Port %s freed).\n" "$PORT"
     else
-        printf "  ${YELLOW}●${RESET} localMind is not currently running.\n\n"
+        printf "  ${YELLOW}●${RESET} localMind server is not currently running.\n"
+    fi
+
+    # Stop Ollama engine & model runners completely to free 100% RAM/VRAM
+    local ollama_stopped=0
+    local ollama_pids=""
+
+    if [ -f "$OLLAMA_PID_FILE" ]; then
+        local opid
+        opid=$(cat "$OLLAMA_PID_FILE" 2>/dev/null || true)
+        [ -n "$opid" ] && ollama_pids="$opid"
+        rm -f "$OLLAMA_PID_FILE"
+    fi
+
+    local ollama_port_pids
+    ollama_port_pids=$(lsof -tiTCP:11434 -sTCP:LISTEN 2>/dev/null || true)
+    [ -n "$ollama_port_pids" ] && ollama_pids="$ollama_pids $ollama_port_pids"
+
+    local ollama_proc_pids
+    ollama_proc_pids=$(pgrep -f "ollama (serve|runner)" 2>/dev/null || true)
+    [ -n "$ollama_proc_pids" ] && ollama_pids="$ollama_pids $ollama_proc_pids"
+
+    for pid in $(echo "$ollama_pids" | tr ' ' '\n' | sort -u); do
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true
+            ollama_stopped=1
+        fi
+    done
+
+    # Also quit Ollama.app if it is running on macOS
+    if pgrep -x "Ollama" >/dev/null 2>&1; then
+        osascript -e 'quit app "Ollama"' >/dev/null 2>&1 || true
+        ollama_stopped=1
+    fi
+
+    if [ $ollama_stopped -eq 1 ]; then
+        sleep 0.8
+        for pid in $(lsof -tiTCP:11434 -sTCP:LISTEN 2>/dev/null || true) $(pgrep -f "ollama (serve|runner)" 2>/dev/null || true); do
+            kill -9 "$pid" 2>/dev/null || true
+        done
+        printf "  ${GREEN}✓${RESET} Ollama engine & model runners stopped (RAM/VRAM freed).\n\n"
+    else
+        printf "  ${YELLOW}●${RESET} Ollama engine is not running.\n\n"
     fi
 }
 
